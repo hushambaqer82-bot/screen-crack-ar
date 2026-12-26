@@ -1,0 +1,17 @@
+{
+  "appId": "com.screencrackar.app",
+  "appName": "ScreenCrack3D",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "allowsLinkPreview": false,
+    "preferredContentMode": "mobile"
+  },
+  "server": {
+    "iosScheme": "capacitor",
+    "allowNavigation": [
+      "cdn.jsdelivr.net",
+      "storage.googleapis.com"
+    ]
+  }
+}

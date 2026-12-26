@@ -1,0 +1,126 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "index.html"
+      - "manifest.json"
+      - "assets/**"
+      - "package.json"
+      - "capacitor.config.json"
+      - ".github/workflows/build-ios-ipa.yml"
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install Capacitor dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Prepare web assets & generate iOS project
+        run: |
+          npm run prepare:web
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Set iOS App Icon (1024x1024)
+        run: |
+          python3 - <<'PY'
+          import json, os, shutil
+          icon_dir = "ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          src = "assets/icon-1024.png"
+          os.makedirs(icon_dir, exist_ok=True)
+          dst = os.path.join(icon_dir, "AppIcon-1024.png")
+          shutil.copyfile(src, dst)
+          contents = {
+              "images": [
+                  {
+                      "filename": "AppIcon-1024.png",
+                      "idiom": "universal",
+                      "platform": "ios",
+                      "size": "1024x1024"
+                  }
+              ],
+              "info": {"author": "xcode", "version": 1}
+          }
+          with open(os.path.join(icon_dir, "Contents.json"), "w", encoding="utf-8") as f:
+              json.dump(contents, f, indent=2)
+          print("Updated AppIcon:", os.listdir(icon_dir))
+          PY
+
+      - name: Configure iOS Info.plist permissions & Arabic name
+        run: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName كسر الشاشة 3D" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string كسر الشاشة 3D" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription يستخدم التطبيق الكاميرا لتشغيل فلتر كسر وإصلاح الشاشة وتتبع حركة اليد في الهواء." "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string يستخدم التطبيق الكاميرا لتشغيل فلتر كسر وإصلاح الشاشة وتتبع حركة اليد في الهواء." "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :NSPhotoLibraryAddUsageDescription لحفظ الصور الملتقطة مع فلتر كسر الشاشة." "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryAddUsageDescription string لحفظ الصور الملتقطة مع فلتر كسر الشاشة." "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
+          echo "Info.plist updated"
+
+      - name: Inspect generated iOS directory
+        run: ls -la ios/App
+
+      - name: Build unsigned iOS archive
+        run: |
+          mkdir -p build
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            echo "Building workspace (CocoaPods)..."
+            xcodebuild \
+              -workspace ios/App/App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination "generic/platform=iOS" \
+              -archivePath build/App.xcarchive \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              archive
+          else
+            echo "Building project (Swift Package Manager)..."
+            xcodebuild \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination "generic/platform=iOS" \
+              -archivePath build/App.xcarchive \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              archive
+          fi
+
+      - name: Package IPA (unsigned)
+        run: |
+          mkdir -p build/Payload
+          cp -r build/App.xcarchive/Products/Applications/App.app build/Payload/
+          cd build
+          zip -r -9 ScreenCrack3D-unsigned.ipa Payload
+          ls -lh ScreenCrack3D-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScreenCrack3D-unsigned-ipa
+          path: build/ScreenCrack3D-unsigned.ipa
+          retention-days: 30
