@@ -1,0 +1,1969 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="كسر الشاشة 3D" />
+  <link rel="manifest" href="./manifest.json" />
+  <title>فلتر كسر وإصلاح الشاشة باليد 3D — AR</title>
+  <style>
+    :root {
+      --primary: #38bdf8;
+      --accent: #f59e0b;
+      --success: #34d399;
+      --danger: #fb7185;
+      --glass: rgba(10, 15, 28, 0.56);
+      --glass-border: rgba(255, 255, 255, 0.18);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070b14;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      touch-action: none;
+    }
+
+    #app {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      background: #070b14;
+    }
+
+    #stage {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      perspective: 900px;
+    }
+
+    @keyframes screenShake {
+      0% { transform: translate(0, 0) rotate(0deg); }
+      16% { transform: translate(-9px, 6px) rotate(-0.9deg); }
+      32% { transform: translate(8px, -5px) rotate(0.8deg); }
+      48% { transform: translate(-6px, -4px) rotate(-0.6deg); }
+      66% { transform: translate(5px, 4px) rotate(0.4deg); }
+      84% { transform: translate(-2px, 1px) rotate(-0.2deg); }
+      100% { transform: translate(0, 0) rotate(0deg); }
+    }
+    .shake-light { animation: screenShake 0.24s ease-out; }
+    .shake-heavy { animation: screenShake 0.36s cubic-bezier(.36,.07,.19,.97); }
+
+    @keyframes flashOut {
+      0% { opacity: 0.7; }
+      100% { opacity: 0; }
+    }
+    .flash-anim { animation: flashOut 0.34s ease-out forwards; }
+
+    /* Live Camera */
+    #video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #0b1120;
+    }
+    #video.mirrored {
+      transform: scaleX(-1);
+    }
+
+    /* Overlay canvases */
+    #crackCanvas, #fxCanvas, #handCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    #crackCanvas { z-index: 10; }
+    #fxCanvas { z-index: 20; }
+    #handCanvas { z-index: 24; }
+
+    #glassSheen {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 22;
+      background: linear-gradient(128deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.02) 26%, transparent 52%, rgba(255,255,255,0.05) 100%);
+    }
+
+    #impactFlash {
+      position: absolute;
+      inset: 0;
+      background: #fff;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 28;
+    }
+
+    /* Floating 3D Tool following Hand or Pointer */
+    #toolSprite {
+      position: absolute;
+      left: 0;
+      top: 0;
+      z-index: 32;
+      pointer-events: none;
+      opacity: 0;
+      will-change: transform, opacity;
+      transition: opacity 0.14s ease;
+    }
+    #toolShadow {
+      position: absolute;
+      width: 78px;
+      height: 24px;
+      left: -39px;
+      top: 8px;
+      border-radius: 50%;
+      background: radial-gradient(ellipse, rgba(0,0,0,0.52) 0%, transparent 72%);
+      pointer-events: none;
+    }
+    .tool-art {
+      position: relative;
+      display: none;
+      filter: drop-shadow(0 16px 22px rgba(0,0,0,0.55));
+    }
+    .tool-art.active { display: block; }
+
+    /* Air cursor reticle */
+    #airCursor {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 26px;
+      height: 26px;
+      margin-left: -13px;
+      margin-top: -13px;
+      border-radius: 50%;
+      border: 2px solid rgba(56, 189, 248, 0.9);
+      background: rgba(56, 189, 248, 0.18);
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.65);
+      pointer-events: none;
+      z-index: 34;
+      opacity: 0;
+      will-change: transform, opacity;
+      transition: background 0.1s ease, border-color 0.1s ease;
+    }
+    #airCursor.pinching {
+      background: rgba(251, 191, 36, 0.55);
+      border-color: #fde047;
+      box-shadow: 0 0 22px rgba(251, 191, 36, 0.95);
+    }
+
+    /* Glass UI */
+    .glass {
+      background: var(--glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--glass-border);
+    }
+
+    /* Top HUD */
+    #topHud {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: 12px;
+      right: 12px;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .hud-pill {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #f8fafc;
+      white-space: nowrap;
+    }
+    button.hud-pill {
+      cursor: pointer;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--success);
+      flex-shrink: 0;
+    }
+    .dot.warn { background: var(--accent); }
+    .dot.danger { background: var(--danger); }
+
+    /* Hint Banner */
+    #hintWrap {
+      position: fixed;
+      top: calc(max(12px, env(safe-area-inset-top)) + 44px);
+      left: 14px;
+      right: 88px;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .hint-pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      line-height: 1.3;
+      color: rgba(255,255,255,0.95);
+    }
+    #aiStatus {
+      font-size: 11px;
+      color: #bae6fd;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Right Side Vertical Tool Dock (as requested) */
+    #toolDock {
+      position: fixed;
+      right: max(10px, env(safe-area-inset-right));
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 42;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 9px;
+      border-radius: 26px;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.48);
+    }
+
+    .tool-btn {
+      position: relative;
+      width: 64px;
+      height: 66px;
+      border-radius: 20px;
+      background: rgba(255,255,255,0.09);
+      border: 1.5px solid rgba(255,255,255,0.18);
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+      overflow: visible;
+    }
+    .tool-btn.active {
+      background: rgba(56, 189, 248, 0.25);
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45), 0 10px 22px rgba(0,0,0,0.4);
+      transform: scale(1.06);
+    }
+    .tool-btn.hovered {
+      background: rgba(251, 191, 36, 0.24);
+      border-color: #fde047;
+      transform: scale(1.1);
+    }
+    .tool-btn.repair {
+      height: 54px;
+      background: rgba(52, 211, 153, 0.18);
+      border-color: rgba(52, 211, 153, 0.45);
+    }
+    .lock-badge {
+      position: absolute;
+      top: -5px;
+      left: -5px;
+      width: 21px;
+      height: 21px;
+      border-radius: 50%;
+      background: #fbbf24;
+      color: #111827;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+      font-weight: 800;
+    }
+    .lock-badge.unlocked {
+      background: #34d399;
+    }
+
+    /* Dwell-to-grab ring */
+    .dwell-ring {
+      position: absolute;
+      inset: -4px;
+      width: calc(100% + 8px);
+      height: calc(100% + 8px);
+      pointer-events: none;
+      transform: rotate(-90deg);
+    }
+    .dwell-ring circle {
+      fill: none;
+      stroke: #fde047;
+      stroke-width: 3.5;
+      stroke-linecap: round;
+      stroke-dasharray: 226;
+      stroke-dashoffset: 226;
+    }
+
+    .dock-sep {
+      width: 36px;
+      height: 1px;
+      background: rgba(255,255,255,0.2);
+      margin: 0 auto;
+    }
+
+    /* Bottom Bar */
+    #bottomBar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 40;
+      padding: 16px 18px calc(max(16px, env(safe-area-inset-bottom)) + 4px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: linear-gradient(to top, rgba(0,0,0,0.78), rgba(0,0,0,0.32) 60%, transparent);
+    }
+    .round-btn {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      color: #fff;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .round-btn:active { transform: scale(0.92); }
+    .shutter-btn {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      border: 4px solid #fff;
+      background: rgba(255,255,255,0.18);
+      padding: 5px;
+      cursor: pointer;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+    }
+    .shutter-btn:active { transform: scale(0.9); }
+    .shutter-btn span {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: #fff;
+    }
+    .side-controls {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    /* Toast */
+    #toast {
+      position: fixed;
+      bottom: 106px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #fff;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      white-space: nowrap;
+      max-width: 92vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Audio unlock pill */
+    #soundUnlockBanner {
+      position: fixed;
+      bottom: 106px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 45;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(245, 158, 11, 0.92);
+      color: #0b1120;
+      font-size: 12px;
+      font-weight: 800;
+      border: none;
+      cursor: pointer;
+      display: none;
+      box-shadow: 0 10px 24px rgba(0,0,0,0.4);
+    }
+
+    /* Camera Error / Permission Overlay */
+    #cameraOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 70;
+      background: rgba(7, 11, 20, 0.9);
+      backdrop-filter: blur(12px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    #cameraOverlay.open { display: flex; }
+    .modal-card {
+      width: 100%;
+      max-width: 370px;
+      border-radius: 26px;
+      background: #111827;
+      border: 1px solid rgba(255,255,255,0.16);
+      padding: 22px;
+      text-align: center;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+    }
+    .modal-card h2 { font-size: 18px; margin-bottom: 10px; }
+    .modal-card p { font-size: 13px; line-height: 1.65; color: #cbd5e1; margin-bottom: 16px; }
+    .primary-btn {
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 16px;
+      border: none;
+      background: #38bdf8;
+      color: #062134;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .secondary-btn {
+      width: 100%;
+      margin-top: 10px;
+      padding: 11px 14px;
+      border-radius: 14px;
+      border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(255,255,255,0.06);
+      color: #e2e8f0;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* Plan Modal */
+    #planModal {
+      position: fixed;
+      inset: 0;
+      z-index: 65;
+      background: rgba(0,0,0,0.72);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    #planModal.open { display: flex; }
+    .plan-opt {
+      width: 100%;
+      text-align: right;
+      border-radius: 16px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      cursor: pointer;
+      color: #fff;
+    }
+    .plan-opt.free {
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.5);
+    }
+    .plan-opt.paid {
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(251, 191, 36, 0.5);
+    }
+    .plan-opt strong { display: block; font-size: 13px; margin-bottom: 3px; }
+    .plan-opt span { font-size: 11px; color: #cbd5e1; line-height: 1.5; }
+
+    /* Help badge */
+    #grabTip {
+      position: fixed;
+      right: 92px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 39;
+      font-size: 11px;
+      padding: 6px 10px;
+      border-radius: 12px;
+      pointer-events: none;
+      opacity: 0.92;
+      transition: opacity 0.4s ease;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="stage">
+      <video id="video" class="mirrored" playsinline webkit-playsinline muted autoplay></video>
+      <canvas id="crackCanvas"></canvas>
+      <canvas id="fxCanvas"></canvas>
+      <canvas id="handCanvas"></canvas>
+      <div id="glassSheen"></div>
+      <div id="impactFlash"></div>
+
+      <!-- Air fingertip / palm cursor -->
+      <div id="airCursor"></div>
+
+      <!-- Floating 3D Tool -->
+      <div id="toolSprite">
+        <div id="toolShadow"></div>
+
+        <!-- 3D Hammer -->
+        <div id="artHammer" class="tool-art active" style="width: 132px; height: 158px; margin-left: -40px; margin-top: -34px; transform-origin: 96px 132px;">
+          <svg viewBox="0 0 130 155" width="132" height="158">
+            <defs>
+              <linearGradient id="hWood" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#5c3416" />
+                <stop offset="32%" stop-color="#b8763e" />
+                <stop offset="58%" stop-color="#e2a464" />
+                <stop offset="100%" stop-color="#4e2a10" />
+              </linearGradient>
+              <linearGradient id="hGrip" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#1e293b" />
+                <stop offset="40%" stop-color="#334155" />
+                <stop offset="100%" stop-color="#0f172a" />
+              </linearGradient>
+              <linearGradient id="hSteel" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#f8fafc" />
+                <stop offset="25%" stop-color="#cbd5e1" />
+                <stop offset="65%" stop-color="#64748b" />
+                <stop offset="100%" stop-color="#1e293b" />
+              </linearGradient>
+            </defs>
+            <g transform="rotate(34 75 90)">
+              <rect x="64" y="34" width="18" height="106" rx="7" fill="url(#hWood)" stroke="#3e200b" stroke-width="1.3"/>
+              <rect x="62.5" y="96" width="21" height="46" rx="8" fill="url(#hGrip)" stroke="#0f172a" stroke-width="1.1"/>
+              <line x1="65" y1="107" x2="81" y2="107" stroke="#64748b" stroke-width="2" stroke-linecap="round"/>
+              <line x1="65" y1="116" x2="81" y2="116" stroke="#64748b" stroke-width="2" stroke-linecap="round"/>
+              <line x1="65" y1="125" x2="81" y2="125" stroke="#64748b" stroke-width="2" stroke-linecap="round"/>
+              <path d="M26 20 L86 18 C97 18 106 24 114 38 L104 42 C96 34 90 32 82 32 L78 44 L44 44 L40 38 L24 41 Z" fill="url(#hSteel)" stroke="#0f172a" stroke-width="1.4"/>
+              <rect x="14" y="13" width="17" height="33" rx="5" fill="url(#hSteel)" stroke="#0f172a" stroke-width="1.3"/>
+              <ellipse cx="16" cy="29.5" rx="4.5" ry="15" fill="#e2e8f0" stroke="#475569" stroke-width="1"/>
+              <path d="M31 21 L82 20" stroke="#ffffff" stroke-opacity="0.88" stroke-width="2.2" stroke-linecap="round"/>
+            </g>
+          </svg>
+        </div>
+
+        <!-- 3D Heavy Sledge (Pro) -->
+        <div id="artSledge" class="tool-art" style="width: 144px; height: 170px; margin-left: -46px; margin-top: -38px; transform-origin: 102px 138px;">
+          <svg viewBox="0 0 135 158" width="144" height="170">
+            <defs>
+              <linearGradient id="sGold" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#fef08a" />
+                <stop offset="38%" stop-color="#f59e0b" />
+                <stop offset="82%" stop-color="#b45309" />
+                <stop offset="100%" stop-color="#451a03" />
+              </linearGradient>
+              <linearGradient id="sShaft" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#0f172a" />
+                <stop offset="50%" stop-color="#475569" />
+                <stop offset="100%" stop-color="#020617" />
+              </linearGradient>
+            </defs>
+            <g transform="rotate(34 75 90)">
+              <rect x="64" y="34" width="18" height="108" rx="7" fill="url(#sShaft)" stroke="#f59e0b" stroke-width="1.4"/>
+              <rect x="20" y="10" width="84" height="38" rx="8" fill="url(#sGold)" stroke="#451a03" stroke-width="1.6"/>
+              <rect x="14" y="8" width="14" height="42" rx="4" fill="#f1f5f9" stroke="#334155" stroke-width="1.2"/>
+              <rect x="96" y="8" width="14" height="42" rx="4" fill="#f1f5f9" stroke="#334155" stroke-width="1.2"/>
+              <path d="M26 17 L94 17" stroke="#fff" stroke-opacity="0.75" stroke-width="3" stroke-linecap="round"/>
+              <circle cx="62" cy="29" r="6" fill="#fef08a" stroke="#78350f" stroke-width="1.4"/>
+            </g>
+          </svg>
+        </div>
+
+        <!-- 3D Eraser / Squeegee -->
+        <div id="artEraser" class="tool-art" style="width: 128px; height: 112px; margin-left: -64px; margin-top: -56px;">
+          <svg viewBox="0 0 130 110" width="128" height="112">
+            <defs>
+              <linearGradient id="eTop" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#a5f3fc" />
+                <stop offset="48%" stop-color="#06b6d4" />
+                <stop offset="100%" stop-color="#0e7490" />
+              </linearGradient>
+              <linearGradient id="eSide" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#0891b2" />
+                <stop offset="100%" stop-color="#164e63" />
+              </linearGradient>
+              <linearGradient id="ePad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#f8fafc" />
+                <stop offset="55%" stop-color="#cbd5e1" />
+                <stop offset="100%" stop-color="#94a3b8" />
+              </linearGradient>
+            </defs>
+            <g transform="rotate(-12 65 55)">
+              <path d="M16 58 L108 58 L116 74 L24 74 Z" fill="url(#ePad)" stroke="#475569" stroke-width="1.3"/>
+              <path d="M22 46 L112 46 L112 60 L22 60 Z" fill="url(#eSide)" stroke="#155e75" stroke-width="1"/>
+              <rect x="20" y="34" width="92" height="18" rx="6" fill="url(#eTop)" stroke="#0e7490" stroke-width="1.2"/>
+              <path d="M28 40 L96 40" stroke="#fff" stroke-opacity="0.72" stroke-width="2.5" stroke-linecap="round"/>
+              <path d="M52 34 L58 14 C60 9 72 9 74 14 L80 34 Z" fill="#38bdf8" stroke="#1e3a8a" stroke-width="1.3"/>
+              <path d="M66 40 L68 45 L73 47 L68 49 L66 54 L64 49 L59 47 L64 45 Z" fill="#fef08a"/>
+            </g>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top HUD -->
+    <div id="topHud">
+      <div class="glass hud-pill">
+        <span id="statusDot" class="dot"></span>
+        <span id="damageLabel">سليمة · 0%</span>
+      </div>
+      <button id="planBadgeBtn" type="button" class="glass hud-pill" style="border-color: rgba(251,191,36,0.45); color: #fde68a;">
+        <span id="planIcon">🔒</span>
+        <span id="planText">وضع اشتراك</span>
+      </button>
+    </div>
+
+    <!-- Hints & AI Tracking Status -->
+    <div id="hintWrap">
+      <div id="aiStatus" class="glass hint-pill">
+        <span id="aiDot" class="dot warn"></span>
+        <span id="aiText">جارٍ تشغيل الكاميرا وتتبّع اليد...</span>
+      </div>
+      <div id="toolHint" class="glass hint-pill">
+        حرّك يدك في الهواء نحو المطرقة على اليمين لالتقاطها!
+      </div>
+    </div>
+
+    <!-- Right-side small callout -->
+    <div id="grabTip" class="glass">✋ قرّب يدك هنا<br>للالتقاط في الهواء</div>
+
+    <!-- RIGHT-SIDE 3D TOOLS DOCK -->
+    <div id="toolDock" class="glass">
+      <button id="btnHammer" data-tool="hammer" type="button" class="tool-btn active" aria-label="مطرقة">
+        <svg class="dwell-ring" viewBox="0 0 80 80"><circle cx="40" cy="40" r="36"/></svg>
+        <svg viewBox="0 0 64 64" width="34" height="34">
+          <g transform="rotate(30 34 34)">
+            <rect x="28" y="20" width="8" height="36" rx="3" fill="#d99452" stroke="#451a03" stroke-width="1.5"/>
+            <rect x="27" y="42" width="10" height="14" rx="3" fill="#1e293b"/>
+            <path d="M12 10 L44 10 C50 10 53 13 56 18 L51 20 C47 16 44 16 40 16 L38 22 L20 22 L12 22 Z" fill="#cbd5e1" stroke="#0f172a" stroke-width="1.5"/>
+            <rect x="9" y="8" width="9" height="16" rx="2.5" fill="#f8fafc" stroke="#0f172a" stroke-width="1.2"/>
+          </g>
+        </svg>
+        <span>مطرقة</span>
+      </button>
+
+      <button id="btnEraser" data-tool="eraser" type="button" class="tool-btn" aria-label="ممسحة الإصلاح">
+        <svg class="dwell-ring" viewBox="0 0 80 80"><circle cx="40" cy="40" r="36"/></svg>
+        <svg viewBox="0 0 64 64" width="34" height="34">
+          <g transform="rotate(-14 32 34)">
+            <rect x="10" y="34" width="44" height="10" rx="2" fill="#f1f5f9" stroke="#475569" stroke-width="1.5"/>
+            <rect x="12" y="24" width="40" height="12" rx="4" fill="#22d3ee" stroke="#0e7490" stroke-width="1.5"/>
+            <path d="M24 24 L27 12 C28 9 36 9 37 12 L40 24 Z" fill="#38bdf8" stroke="#1e3a8a" stroke-width="1.4"/>
+          </g>
+        </svg>
+        <span>ممسحة</span>
+      </button>
+
+      <div class="dock-sep"></div>
+
+      <button id="btnSledge" data-tool="sledge" type="button" class="tool-btn" aria-label="شاكوش ثقيل">
+        <svg class="dwell-ring" viewBox="0 0 80 80"><circle cx="40" cy="40" r="36"/></svg>
+        <span id="sledgeLock" class="lock-badge">👑</span>
+        <svg viewBox="0 0 64 64" width="34" height="34">
+          <g transform="rotate(30 34 34)">
+            <rect x="28" y="20" width="8" height="36" rx="3" fill="#334155" stroke="#0f172a" stroke-width="1.5"/>
+            <rect x="12" y="8" width="38" height="18" rx="4" fill="#f59e0b" stroke="#451a03" stroke-width="1.6"/>
+            <rect x="9" y="7" width="6" height="20" rx="2" fill="#f8fafc"/>
+            <rect x="47" y="7" width="6" height="20" rx="2" fill="#f8fafc"/>
+          </g>
+        </svg>
+        <span>ثقيل</span>
+      </button>
+
+      <button id="btnRepairAll" data-tool="repair" type="button" class="tool-btn repair" aria-label="إصلاح الكل">
+        <svg class="dwell-ring" viewBox="0 0 80 80"><circle cx="40" cy="40" r="36"/></svg>
+        <span style="font-size:18px;line-height:1;">✨</span>
+        <span>إصلاح</span>
+      </button>
+    </div>
+
+    <!-- Bottom Controls -->
+    <div id="bottomBar">
+      <div class="side-controls">
+        <button id="btnSound" type="button" class="glass round-btn" title="الصوت">🔊</button>
+        <button id="btnSkeleton" type="button" class="glass round-btn" title="إظهار/إخفاء نقاط اليد">✋</button>
+      </div>
+
+      <button id="btnCapture" type="button" class="shutter-btn" title="التقاط صورة"><span></span></button>
+
+      <div class="side-controls">
+        <button id="btnFlip" type="button" class="glass round-btn" title="تبديل الكاميرا">🔄</button>
+      </div>
+    </div>
+
+    <!-- Audio unlock hint (iOS Safari) -->
+    <button id="soundUnlockBanner" type="button">🔊 اضغط مرة واحدة لتفعيل صوت تكسر الزجاج</button>
+
+    <!-- Toast -->
+    <div id="toast" class="glass"></div>
+
+    <!-- Camera Permission / HTTPS Overlay -->
+    <div id="cameraOverlay">
+      <div class="modal-card">
+        <div style="font-size:44px;margin-bottom:8px;">📷</div>
+        <h2 id="camOverlayTitle">نحتاج إذن الكاميرا</h2>
+        <p id="camOverlayDesc">لتشغيل الفلتر والتقاط المطرقة بيدك في الهواء، اسمح للمتصفح بالوصول إلى الكاميرا.</p>
+        <button id="retryCamBtn" type="button" class="primary-btn">تشغيل الكاميرا الآن</button>
+        <button id="touchOnlyBtn" type="button" class="secondary-btn">المتابعة باللمس مؤقتاً</button>
+      </div>
+    </div>
+
+    <!-- Country Pricing Modal -->
+    <div id="planModal">
+      <div class="modal-card" style="text-align:right;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <h2 style="margin:0;font-size:16px;">نظام الدول والاشتراكات</h2>
+          <button id="closePlanBtn" type="button" style="background:none;border:none;color:#cbd5e1;font-size:20px;cursor:pointer;">✕</button>
+        </div>
+        <p style="margin-bottom:12px;">جرّب كيف يعمل التطبيق بين الدول المجانية والدول ذات الاشتراك الرمزي:</p>
+        <button id="modeFreeBtn" type="button" class="plan-opt free">
+          <strong>🌍 دولة مجانية بالكامل (Free Tier)</strong>
+          <span>تُفتح كل الأدوات بما فيها الشاكوش الثقيل مجاناً بدون دفع.</span>
+        </button>
+        <button id="modePaidBtn" type="button" class="plan-opt paid">
+          <strong>💎 دولة باشتراك رمزي (Paywall)</strong>
+          <span>المطرقة والممسحة مجانيتان دائماً، والشاكوش الثقيل باشتراك رمزي ($0.99/شهرياً).</span>
+        </button>
+        <button id="unlockProBtn" type="button" class="primary-btn" style="background:#fbbf24;color:#111827;margin-top:4px;">
+          تجربة فتح الشاكوش الثقيل (Pro)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import {
+      FilesetResolver,
+      HandLandmarker
+    } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/+esm";
+
+    // ---------------- DOM ----------------
+    const stage = document.getElementById("stage");
+    const video = document.getElementById("video");
+    const crackCanvas = document.getElementById("crackCanvas");
+    const crackCtx = crackCanvas.getContext("2d");
+    const fxCanvas = document.getElementById("fxCanvas");
+    const fxCtx = fxCanvas.getContext("2d");
+    const handCanvas = document.getElementById("handCanvas");
+    const handCtx = handCanvas.getContext("2d");
+    const impactFlash = document.getElementById("impactFlash");
+    const toolSprite = document.getElementById("toolSprite");
+    const toolShadow = document.getElementById("toolShadow");
+    const artHammer = document.getElementById("artHammer");
+    const artSledge = document.getElementById("artSledge");
+    const artEraser = document.getElementById("artEraser");
+    const airCursor = document.getElementById("airCursor");
+
+    const statusDot = document.getElementById("statusDot");
+    const damageLabel = document.getElementById("damageLabel");
+    const aiDot = document.getElementById("aiDot");
+    const aiText = document.getElementById("aiText");
+    const toolHint = document.getElementById("toolHint");
+    const grabTip = document.getElementById("grabTip");
+    const toastEl = document.getElementById("toast");
+    const soundUnlockBanner = document.getElementById("soundUnlockBanner");
+
+    const btnHammer = document.getElementById("btnHammer");
+    const btnEraser = document.getElementById("btnEraser");
+    const btnSledge = document.getElementById("btnSledge");
+    const btnRepairAll = document.getElementById("btnRepairAll");
+    const sledgeLock = document.getElementById("sledgeLock");
+    const toolButtons = [btnHammer, btnEraser, btnSledge, btnRepairAll];
+
+    const btnSound = document.getElementById("btnSound");
+    const btnSkeleton = document.getElementById("btnSkeleton");
+    const btnCapture = document.getElementById("btnCapture");
+    const btnFlip = document.getElementById("btnFlip");
+
+    const cameraOverlay = document.getElementById("cameraOverlay");
+    const camOverlayTitle = document.getElementById("camOverlayTitle");
+    const camOverlayDesc = document.getElementById("camOverlayDesc");
+    const retryCamBtn = document.getElementById("retryCamBtn");
+    const touchOnlyBtn = document.getElementById("touchOnlyBtn");
+
+    const planBadgeBtn = document.getElementById("planBadgeBtn");
+    const planIcon = document.getElementById("planIcon");
+    const planText = document.getElementById("planText");
+    const planModal = document.getElementById("planModal");
+    const closePlanBtn = document.getElementById("closePlanBtn");
+    const modeFreeBtn = document.getElementById("modeFreeBtn");
+    const modePaidBtn = document.getElementById("modePaidBtn");
+    const unlockProBtn = document.getElementById("unlockProBtn");
+
+    // ---------------- State ----------------
+    const state = {
+      tool: "hammer", // hammer | eraser | sledge
+      facingMode: "user",
+      stream: null,
+      cameraReady: false,
+      aiReady: false,
+      soundEnabled: true,
+      showSkeleton: true,
+      countryMode: "paid",
+      proUnlocked: false,
+      damagePct: 0,
+      hits: 0,
+
+      // Hand tracking
+      handLandmarker: null,
+      lastVideoTime: -1,
+      handDetected: false,
+      handX: 0,
+      handY: 0,
+      prevHandX: 0,
+      prevHandY: 0,
+      smoothScale: 0,
+      prevScale: 0,
+      scaleHistory: [],
+      handAngle: 0,
+      isPinching: false,
+      wasPinching: false,
+      lastStrikeAt: 0,
+      hoveredBtn: null,
+      hoverStartAt: 0,
+      lastToolSwitchAt: 0,
+      lastWipeAt: 0,
+
+      // Fallback touch/mouse
+      pointerActive: false,
+      pointerDown: false,
+      pointerX: 0,
+      pointerY: 0,
+      lastPointerX: 0,
+      lastPointerY: 0,
+
+      // Tool animation & particles
+      swinging: false,
+      swingStart: 0,
+      swingDuration: 240,
+      particles: [],
+      rings: [],
+      damageDirty: false,
+      lastDamageCalc: 0
+    };
+
+    const HAND_CONNECTIONS = [
+      [0,1],[1,2],[2,3],[3,4],
+      [0,5],[5,6],[6,7],[7,8],
+      [5,9],[9,10],[10,11],[11,12],
+      [9,13],[13,14],[14,15],[15,16],
+      [13,17],[17,18],[18,19],[19,20],[0,17]
+    ];
+
+    const sampleCanvas = document.createElement("canvas");
+    sampleCanvas.width = 48;
+    sampleCanvas.height = 84;
+    const sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+
+    let W = window.innerWidth;
+    let H = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    function resize() {
+      let savedCrack = null;
+      if (crackCanvas.width > 0 && crackCanvas.height > 0) {
+        savedCrack = document.createElement("canvas");
+        savedCrack.width = crackCanvas.width;
+        savedCrack.height = crackCanvas.height;
+        savedCrack.getContext("2d").drawImage(crackCanvas, 0, 0);
+      }
+
+      W = window.innerWidth;
+      H = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      [crackCanvas, fxCanvas, handCanvas].forEach((c) => {
+        c.width = Math.round(W * dpr);
+        c.height = Math.round(H * dpr);
+        c.style.width = `${W}px`;
+        c.style.height = `${H}px`;
+      });
+      crackCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      handCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      if (savedCrack) {
+        crackCtx.drawImage(savedCrack, 0, 0, W, H);
+      }
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.style.opacity = "1";
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toastEl.style.opacity = "0"; }, 2200);
+    }
+
+    // ---------------- Web Audio (Glass Shatter + Wipe + Chimes) ----------------
+    let audioCtx = null;
+    function unlockAudio() {
+      if (!state.soundEnabled) return null;
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().then(() => {
+          soundUnlockBanner.style.display = "none";
+        }).catch(() => {});
+      } else {
+        soundUnlockBanner.style.display = "none";
+      }
+      return audioCtx;
+    }
+
+    function showAudioUnlockIfNeeded() {
+      if (!state.soundEnabled) return;
+      if (!audioCtx || audioCtx.state === "suspended") {
+        soundUnlockBanner.style.display = "block";
+      }
+    }
+    soundUnlockBanner.addEventListener("click", () => {
+      unlockAudio();
+      playPickupSound();
+      showToast("🔊 تم تفعيل المؤثرات الصوتية!");
+    });
+    window.addEventListener("pointerdown", () => unlockAudio(), { passive: true });
+    window.addEventListener("touchstart", () => unlockAudio(), { passive: true });
+
+    function noiseBuf(ctx, sec) {
+      const len = Math.floor(ctx.sampleRate * sec);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      return buf;
+    }
+
+    function playGlassCrack(heavy = false) {
+      const ctx = unlockAudio();
+      if (!ctx) return;
+      if (ctx.state === "suspended") { showAudioUnlockIfNeeded(); return; }
+      const now = ctx.currentTime;
+
+      // Hammer punch
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(heavy ? 110 : 170, now);
+      osc.frequency.exponentialRampToValueAtTime(32, now + (heavy ? 0.18 : 0.11));
+      g.gain.setValueAtTime(heavy ? 0.62 : 0.4, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.2 : 0.12));
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.22);
+
+      // Glass crunch noise
+      const n = ctx.createBufferSource();
+      n.buffer = noiseBuf(ctx, heavy ? 0.45 : 0.28);
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(heavy ? 1300 : 2100, now);
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(heavy ? 3100 : 4200, now);
+      bp.Q.setValueAtTime(1.1, now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(heavy ? 0.8 : 0.55, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.36 : 0.2));
+      n.connect(hp).connect(bp).connect(ng).connect(ctx.destination);
+      n.start(now);
+
+      // Glass shard pings
+      const count = heavy ? 12 : 6;
+      for (let i = 0; i < count; i++) {
+        const delay = 0.015 + Math.random() * (heavy ? 0.32 : 0.18);
+        const sOsc = ctx.createOscillator();
+        const sg = ctx.createGain();
+        sOsc.type = i % 2 === 0 ? "sine" : "triangle";
+        const f = 2500 + Math.random() * 4900;
+        sOsc.frequency.setValueAtTime(f, now + delay);
+        sOsc.frequency.exponentialRampToValueAtTime(f * (0.85 + Math.random() * 0.25), now + delay + 0.09);
+        sg.gain.setValueAtTime(0.0001, now + delay);
+        sg.gain.linearRampToValueAtTime(heavy ? 0.08 : 0.055, now + delay + 0.005);
+        sg.gain.exponentialRampToValueAtTime(0.0001, now + delay + 0.08 + Math.random() * 0.07);
+        sOsc.connect(sg).connect(ctx.destination);
+        sOsc.start(now + delay);
+        sOsc.stop(now + delay + 0.16);
+      }
+    }
+
+    let lastWipeSound = 0;
+    function playWipeSound(speed) {
+      const ctx = unlockAudio();
+      if (!ctx || ctx.state === "suspended") return;
+      const now = ctx.currentTime;
+      if (now - lastWipeSound < 0.075) return;
+      lastWipeSound = now;
+
+      const n = ctx.createBufferSource();
+      n.buffer = noiseBuf(ctx, 0.09);
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(1050 + Math.min(speed * 28, 2100), now);
+      bp.Q.setValueAtTime(2.6, now);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(Math.min(0.06 + speed * 0.003, 0.16), now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+      n.connect(bp).connect(g).connect(ctx.destination);
+      n.start(now);
+    }
+
+    function playPickupSound() {
+      const ctx = unlockAudio();
+      if (!ctx || ctx.state === "suspended") return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(920, now + 0.09);
+      g.gain.setValueAtTime(0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.13);
+    }
+
+    function playRepairChime() {
+      const ctx = unlockAudio();
+      if (!ctx || ctx.state === "suspended") return;
+      const now = ctx.currentTime;
+      [587.33, 880, 1174.66].forEach((freq, i) => {
+        const t = now + i * 0.065;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, t);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.12, t + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.38);
+      });
+    }
+
+    function playShutterSound() {
+      const ctx = unlockAudio();
+      if (!ctx || ctx.state === "suspended") return;
+      const now = ctx.currentTime;
+      const n = ctx.createBufferSource();
+      n.buffer = noiseBuf(ctx, 0.06);
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(2400, now);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.28, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      n.connect(bp).connect(g).connect(ctx.destination);
+      n.start(now);
+    }
+
+    // ---------------- Glass Crack Engine ----------------
+    function jaggedLine(ctx, x1, y1, x2, y2, segs, jitter, color, lw) {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const pts = [{ x: x1, y: y1 }];
+      for (let i = 1; i < segs; i++) {
+        const t = i / segs;
+        const off = (Math.random() - 0.5) * jitter * Math.sin(t * Math.PI);
+        const px = x1 + dx * t + nx * off;
+        const py = y1 + dy * t + ny * off;
+        pts.push({ x: px, y: py });
+        ctx.lineTo(px, py);
+      }
+      pts.push({ x: x2, y: y2 });
+      ctx.lineTo(x2, y2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lw;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.stroke();
+      return pts;
+    }
+
+    function addGlassCrack(x, y, heavy = false) {
+      const ctx = crackCtx;
+      ctx.save();
+      ctx.globalCompositeOperation = "source-over";
+      const s = heavy ? 1.55 : 1.05;
+      const numRays = heavy ? Math.floor(15 + Math.random() * 6) : Math.floor(10 + Math.random() * 5);
+      const maxR = (heavy ? 150 : 95) + Math.random() * (heavy ? 85 : 55);
+
+      const glow = ctx.createRadialGradient(x, y, 2, x, y, 28 * s);
+      glow.addColorStop(0, "rgba(255,255,255,0.75)");
+      glow.addColorStop(0.4, "rgba(215,242,255,0.28)");
+      glow.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, 28 * s, 0, Math.PI * 2);
+      ctx.fill();
+
+      const rays = [];
+      const step = (Math.PI * 2) / numRays;
+      for (let i = 0; i < numRays; i++) {
+        const angle = i * step + (Math.random() - 0.5) * step * 0.6;
+        const length = maxR * (0.45 + Math.random() * 0.75);
+        const ex = x + Math.cos(angle) * length;
+        const ey = y + Math.sin(angle) * length;
+        const segs = 5 + Math.floor(length / 28);
+
+        const pts = jaggedLine(ctx, x + 1, y + 1, ex + 1, ey + 1, segs, 14 * s, "rgba(10,18,32,0.52)", heavy ? 2.6 : 1.9);
+        jaggedLine(ctx, x, y, ex, ey, segs, 12 * s, "rgba(255,255,255,0.94)", heavy ? 1.9 : 1.4);
+        if (Math.random() > 0.35) {
+          jaggedLine(ctx, x - 0.7, y - 0.7, ex - 0.7, ey - 0.7, segs, 12 * s, "rgba(165,243,252,0.4)", 0.95);
+        }
+        rays.push({ angle, length });
+
+        if (pts.length > 3 && Math.random() > 0.25) {
+          const bp = pts[Math.floor(1 + Math.random() * (pts.length - 3))];
+          const ba = angle + (Math.random() > 0.5 ? 1 : -1) * (0.35 + Math.random() * 0.5);
+          const bl = length * (0.28 + Math.random() * 0.34);
+          jaggedLine(ctx, bp.x + 0.8, bp.y + 0.8, bp.x + Math.cos(ba) * bl + 0.8, bp.y + Math.sin(ba) * bl + 0.8, 3, 7, "rgba(10,18,32,0.44)", 1.3);
+          jaggedLine(ctx, bp.x, bp.y, bp.x + Math.cos(ba) * bl, bp.y + Math.sin(ba) * bl, 3, 6, "rgba(255,255,255,0.8)", 1);
+        }
+      }
+
+      rays.sort((a, b) => a.angle - b.angle);
+      const rings = heavy ? [18, 38, 66, 98, 134] : [14, 30, 52, 78];
+      rings.forEach((baseR, ri) => {
+        for (let i = 0; i < rays.length; i++) {
+          if (Math.random() < 0.22 && ri > 1) continue;
+          const r1 = rays[i];
+          const r2 = rays[(i + 1) % rays.length];
+          const d1 = baseR + (Math.random() - 0.5) * 12;
+          const d2 = baseR + (Math.random() - 0.5) * 12;
+          if (d1 > r1.length * 0.92 || d2 > r2.length * 0.92) continue;
+          jaggedLine(
+            ctx,
+            x + Math.cos(r1.angle) * d1 + 0.7,
+            y + Math.sin(r1.angle) * d1 + 0.7,
+            x + Math.cos(r2.angle) * d2 + 0.7,
+            y + Math.sin(r2.angle) * d2 + 0.7,
+            2, 4, "rgba(10,18,32,0.38)", 1.05
+          );
+          jaggedLine(
+            ctx,
+            x + Math.cos(r1.angle) * d1,
+            y + Math.sin(r1.angle) * d1,
+            x + Math.cos(r2.angle) * d2,
+            y + Math.sin(r2.angle) * d2,
+            2, 3, "rgba(245,252,255,0.8)", 0.9
+          );
+        }
+      });
+
+      ctx.fillStyle = "rgba(255,255,255,0.9)";
+      for (let i = 0; i < (heavy ? 12 : 6); i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.random() * (heavy ? 16 : 9);
+        const sz = 2.5 + Math.random() * (heavy ? 6 : 3.8);
+        ctx.beginPath();
+        ctx.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+        ctx.lineTo(x + Math.cos(a + 0.4) * (r + sz), y + Math.sin(a + 0.4) * (r + sz));
+        ctx.lineTo(x + Math.cos(a - 0.3) * (r + sz * 0.8), y + Math.sin(a - 0.3) * (r + sz * 0.8));
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, heavy ? 5.8 : 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(15,23,42,0.75)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.92)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.restore();
+      state.damageDirty = true;
+    }
+
+    function spawnShards(x, y, heavy = false) {
+      const count = heavy ? 30 : 16;
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = (heavy ? 3.5 : 2.2) + Math.random() * (heavy ? 9 : 6);
+        state.particles.push({
+          type: "shard",
+          x, y,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp - (2 + Math.random() * 2.6),
+          size: (heavy ? 5.5 : 3.8) + Math.random() * (heavy ? 9 : 6),
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 0.32,
+          life: 1,
+          decay: 0.015 + Math.random() * 0.013,
+          pts: [{x:-0.6,y:-0.4},{x:0.7,y:-0.2},{x:0.2+Math.random()*0.4,y:0.7},{x:-0.4,y:0.4}]
+        });
+      }
+      state.rings.push({ x, y, r: 6, maxR: heavy ? 94 : 62, life: 1 });
+    }
+
+    function spawnSparkles(x, y, count = 4) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 0.8 + Math.random() * 2.4;
+        state.particles.push({
+          type: "sparkle",
+          x: x + (Math.random() - 0.5) * 42,
+          y: y + (Math.random() - 0.5) * 42,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp - 0.9,
+          size: 4 + Math.random() * 5.5,
+          rot: 0,
+          vrot: 0.09,
+          life: 1,
+          decay: 0.032 + Math.random() * 0.02,
+          color: Math.random() > 0.4 ? "#67e8f9" : "#fef08a"
+        });
+      }
+    }
+
+    function eraseSegment(x, y, fx, fy) {
+      const dist = Math.hypot(x - fx, y - fy);
+      const steps = Math.max(1, Math.ceil(dist / 10));
+      const r = 42;
+      crackCtx.save();
+      crackCtx.globalCompositeOperation = "destination-out";
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const px = fx + (x - fx) * t;
+        const py = fy + (y - fy) * t;
+        const g = crackCtx.createRadialGradient(px, py, r * 0.35, px, py, r);
+        g.addColorStop(0, "rgba(0,0,0,1)");
+        g.addColorStop(0.75, "rgba(0,0,0,0.88)");
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        crackCtx.fillStyle = g;
+        crackCtx.beginPath();
+        crackCtx.arc(px, py, r, 0, Math.PI * 2);
+        crackCtx.fill();
+      }
+      crackCtx.restore();
+      if (state.damagePct > 0 || state.hits > 0) spawnSparkles(x, y, 4);
+      playWipeSound(dist);
+      state.damageDirty = true;
+    }
+
+    function triggerStrike(x, y) {
+      const now = performance.now();
+      if (now - state.lastStrikeAt < 340) return;
+      state.lastStrikeAt = now;
+
+      const heavy = state.tool === "sledge";
+      state.swinging = true;
+      state.swingStart = now;
+      state.hits++;
+
+      setTimeout(() => {
+        addGlassCrack(x, y, heavy);
+        spawnShards(x, y, heavy);
+        playGlassCrack(heavy);
+
+        stage.classList.remove("shake-light", "shake-heavy");
+        void stage.offsetWidth;
+        stage.classList.add(heavy ? "shake-heavy" : "shake-light");
+
+        impactFlash.classList.remove("flash-anim");
+        void impactFlash.offsetWidth;
+        impactFlash.style.opacity = heavy ? "0.48" : "0.26";
+        impactFlash.classList.add("flash-anim");
+
+        if (navigator.vibrate) {
+          try { navigator.vibrate(heavy ? [60, 25, 45] : 40); } catch {}
+        }
+        calcDamage(true);
+      }, 50);
+    }
+
+    function repairAll(silentIfClean = false) {
+      if (state.damagePct === 0 && state.hits === 0) {
+        if (!silentIfClean) showToast("الشاشة سليمة بالفعل ✨");
+        return;
+      }
+      crackCtx.clearRect(0, 0, W, H);
+      state.damagePct = 0;
+      state.hits = 0;
+      for (let i = 0; i < 6; i++) {
+        spawnSparkles(W * (0.2 + i * 0.12), H * (0.3 + Math.random() * 0.4), 5);
+      }
+      playRepairChime();
+      renderDamageHUD();
+      showToast("✨ تم إصلاح الشاشة بالكامل!");
+    }
+
+    function calcDamage(force = false) {
+      const now = performance.now();
+      if (!force && (!state.damageDirty || now - state.lastDamageCalc < 150)) return;
+      state.damageDirty = false;
+      state.lastDamageCalc = now;
+
+      const prev = state.damagePct;
+      sampleCtx.clearRect(0, 0, sampleCanvas.width, sampleCanvas.height);
+      sampleCtx.drawImage(crackCanvas, 0, 0, sampleCanvas.width, sampleCanvas.height);
+      const data = sampleCtx.getImageData(0, 0, sampleCanvas.width, sampleCanvas.height).data;
+      let count = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i] > 28) count++;
+      const total = sampleCanvas.width * sampleCanvas.height;
+      state.damagePct = count === 0 ? 0 : Math.min(100, Math.round((count / total) * 145));
+
+      if (prev >= 4 && state.damagePct === 0) {
+        playRepairChime();
+        showToast("✨ أحسنت! تم إصلاح الشاشة بالكامل");
+        spawnSparkles(W / 2, H / 2, 24);
+      }
+      renderDamageHUD();
+    }
+
+    function renderDamageHUD() {
+      if (state.damagePct === 0) {
+        statusDot.className = "dot";
+        damageLabel.textContent = "سليمة · 0%";
+      } else if (state.damagePct < 35) {
+        statusDot.className = "dot warn";
+        damageLabel.textContent = `كسور · ${state.damagePct}%`;
+      } else {
+        statusDot.className = "dot danger";
+        damageLabel.textContent = `متهشمة · ${state.damagePct}%`;
+      }
+    }
+
+    // ---------------- Tool Selection & Plan Mode ----------------
+    function syncPlanUI() {
+      const unlocked = state.countryMode === "free" || state.proUnlocked;
+      sledgeLock.textContent = unlocked ? "✓" : "👑";
+      sledgeLock.className = unlocked ? "lock-badge unlocked" : "lock-badge";
+      if (state.countryMode === "free") {
+        planIcon.textContent = "🌍";
+        planText.textContent = "دولة مجانية";
+      } else if (state.proUnlocked) {
+        planIcon.textContent = "💎";
+        planText.textContent = "Pro مفتوح";
+      } else {
+        planIcon.textContent = "🔒";
+        planText.textContent = "وضع اشتراك";
+      }
+    }
+
+    function selectTool(tool, byAir = false) {
+      if (tool === "repair") {
+        repairAll(false);
+        return;
+      }
+      if (tool === "sledge" && state.countryMode === "paid" && !state.proUnlocked) {
+        planModal.classList.add("open");
+        return;
+      }
+      if (state.tool === tool && byAir) return;
+
+      state.tool = tool;
+      [btnHammer, btnEraser, btnSledge].forEach((b) => b.classList.remove("active"));
+      [artHammer, artSledge, artEraser].forEach((a) => a.classList.remove("active"));
+
+      if (tool === "hammer") {
+        btnHammer.classList.add("active");
+        artHammer.classList.add("active");
+        toolHint.textContent = "ادفع يدك للأمام أو اقرص أصابعك لطرق الشاشة بالمطرقة!";
+      } else if (tool === "sledge") {
+        btnSledge.classList.add("active");
+        artSledge.classList.add("active");
+        toolHint.textContent = "الشاكوش الثقيل بيدك! ضربة واحدة تُهشّم الزجاج بقوة!";
+      } else {
+        btnEraser.classList.add("active");
+        artEraser.classList.add("active");
+        toolHint.textContent = "لوّح بيدك في الهواء فوق الكسور لمسحها وإصلاحها!";
+      }
+
+      if (byAir) {
+        grabTip.style.opacity = "0";
+        playPickupSound();
+        if (navigator.vibrate) try { navigator.vibrate(25); } catch {}
+        showToast(tool === "hammer" ? "🔨 التقطت المطرقة في الهواء!" : tool === "sledge" ? "⚒️ التقطت الشاكوش الثقيل!" : "🧽 التقطت الممسحة في الهواء!");
+      }
+    }
+
+    toolButtons.forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        unlockAudio();
+        selectTool(btn.dataset.tool, false);
+      });
+    });
+
+    planBadgeBtn.addEventListener("click", () => planModal.classList.add("open"));
+    closePlanBtn.addEventListener("click", () => planModal.classList.remove("open"));
+    planModal.addEventListener("click", (e) => { if (e.target === planModal) planModal.classList.remove("open"); });
+    modeFreeBtn.addEventListener("click", () => {
+      state.countryMode = "free";
+      state.proUnlocked = false;
+      syncPlanUI();
+      planModal.classList.remove("open");
+      showToast("🌍 وضع دولة مجانية: كل الأدوات مفتوحة");
+    });
+    modePaidBtn.addEventListener("click", () => {
+      state.countryMode = "paid";
+      state.proUnlocked = false;
+      if (state.tool === "sledge") selectTool("hammer", false);
+      syncPlanUI();
+      planModal.classList.remove("open");
+      showToast("💎 وضع اشتراك رمزي: الشاكوش الثقيل مقفل");
+    });
+    unlockProBtn.addEventListener("click", () => {
+      state.countryMode = "paid";
+      state.proUnlocked = true;
+      syncPlanUI();
+      planModal.classList.remove("open");
+      selectTool("sledge", false);
+      showToast("👑 تم فتح الشاكوش الثقيل!");
+    });
+    syncPlanUI();
+
+    // ---------------- Bottom Controls ----------------
+    btnSound.addEventListener("click", () => {
+      state.soundEnabled = !state.soundEnabled;
+      btnSound.textContent = state.soundEnabled ? "🔊" : "🔇";
+      if (state.soundEnabled) {
+        unlockAudio();
+        playPickupSound();
+      } else {
+        soundUnlockBanner.style.display = "none";
+      }
+    });
+
+    btnSkeleton.addEventListener("click", () => {
+      state.showSkeleton = !state.showSkeleton;
+      btnSkeleton.style.opacity = state.showSkeleton ? "1" : "0.55";
+      showToast(state.showSkeleton ? "تم إظهار نقاط تتبع اليد" : "تم إخفاء نقاط تتبع اليد");
+    });
+
+    btnFlip.addEventListener("click", async () => {
+      state.facingMode = state.facingMode === "user" ? "environment" : "user";
+      video.classList.toggle("mirrored", state.facingMode === "user");
+      await startCamera();
+    });
+
+    btnCapture.addEventListener("click", () => {
+      unlockAudio();
+      playShutterSound();
+      impactFlash.classList.remove("flash-anim");
+      void impactFlash.offsetWidth;
+      impactFlash.style.opacity = "0.9";
+      impactFlash.classList.add("flash-anim");
+
+      const out = document.createElement("canvas");
+      out.width = Math.round(W * dpr);
+      out.height = Math.round(H * dpr);
+      const octx = out.getContext("2d");
+
+      // Draw object-cover video cleanly
+      if (video.readyState >= 2) {
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        const scale = Math.max(out.width / vw, out.height / vh);
+        const dw = vw * scale;
+        const dh = vh * scale;
+        const dx = (out.width - dw) / 2;
+        const dy = (out.height - dh) / 2;
+        octx.save();
+        if (state.facingMode === "user") {
+          octx.translate(out.width, 0);
+          octx.scale(-1, 1);
+        }
+        octx.drawImage(video, dx, dy, dw, dh);
+        octx.restore();
+      }
+      octx.drawImage(crackCanvas, 0, 0);
+      octx.drawImage(fxCanvas, 0, 0);
+
+      try {
+        const a = document.createElement("a");
+        a.href = out.toDataURL("image/png");
+        a.download = `screen-crack-ar-${Date.now()}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast("📸 تم حفظ الصورة!");
+      } catch {
+        showToast("📸 تم التقاط الصورة!");
+      }
+    });
+
+    // ---------------- Camera Auto-Start ----------------
+    async function startCamera() {
+      if (state.stream) {
+        state.stream.getTracks().forEach((t) => t.stop());
+        state.stream = null;
+      }
+
+      if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+        camOverlayTitle.textContent = "افتح التطبيق عبر رابط HTTPS";
+        camOverlayDesc.textContent = "متصفحات الجوال تمنع الكاميرا على روابط HTTP العادية أو فتح الملف مباشرة من الملفات. ارفع المجلد على Netlify Drop أو GitHub Pages ليفتح برابط HTTPS وتعمل الكاميرا فوراً.";
+        cameraOverlay.classList.add("open");
+        aiDot.className = "dot danger";
+        aiText.textContent = "الكاميرا تحتاج HTTPS";
+        return false;
+      }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        camOverlayTitle.textContent = "المتصفح لا يدعم الكاميرا";
+        camOverlayDesc.textContent = "يرجى فتح الرابط باستخدام Chrome على أندرويد أو Safari على آيفون.";
+        cameraOverlay.classList.add("open");
+        return false;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: state.facingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+        state.stream = stream;
+        video.srcObject = stream;
+        await video.play();
+        state.cameraReady = true;
+        cameraOverlay.classList.remove("open");
+        aiText.textContent = state.aiReady ? "تتبع اليد جاهز — ارفع يدك أمام الكاميرا!" : "الكاميرا تعمل — جارٍ تحميل ذكاء اليد...";
+        aiDot.className = state.aiReady ? "dot" : "dot warn";
+        showAudioUnlockIfNeeded();
+        return true;
+      } catch (err) {
+        console.error("Camera error:", err);
+        camOverlayTitle.textContent = "يرجى السماح بالكاميرا";
+        camOverlayDesc.textContent = "اضغط «تشغيل الكاميرا الآن» ثم اختر «سماح / Allow» لتعمل الكاميرا وتلتقط المطرقة بيدك في الهواء.";
+        cameraOverlay.classList.add("open");
+        aiDot.className = "dot danger";
+        aiText.textContent = "بانتظار إذن الكاميرا";
+        return false;
+      }
+    }
+
+    retryCamBtn.addEventListener("click", async () => {
+      unlockAudio();
+      const ok = await startCamera();
+      if (ok && !state.aiReady) initHandTracking();
+    });
+    touchOnlyBtn.addEventListener("click", () => {
+      unlockAudio();
+      cameraOverlay.classList.remove("open");
+      aiText.textContent = "وضع اللمس النشط";
+    });
+
+    // ---------------- MediaPipe HandLandmarker ----------------
+    async function initHandTracking() {
+      try {
+        aiText.textContent = "جارٍ تحميل نموذج تتبع اليد...";
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm"
+        );
+        const modelUrl =
+          "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+
+        try {
+          state.handLandmarker = await HandLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: "GPU" },
+            runningMode: "VIDEO",
+            numHands: 1,
+            minHandDetectionConfidence: 0.5,
+            minHandPresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5
+          });
+        } catch {
+          // Fallback to CPU for devices where WebGL delegate fails
+          state.handLandmarker = await HandLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: "CPU" },
+            runningMode: "VIDEO",
+            numHands: 1
+          });
+        }
+
+        state.aiReady = true;
+        aiDot.className = "dot";
+        aiText.textContent = "تتبع اليد جاهز! ارفع يدك أمام الكاميرا";
+        showToast("✋ تتبع اليد يعمل الآن!");
+      } catch (err) {
+        console.error("HandLandmarker init failed:", err);
+        aiDot.className = "dot danger";
+        aiText.textContent = "تعذر تحميل نموذج اليد — تحقق من الإنترنت (اللمس يعمل)";
+      }
+    }
+
+    // Exact mapping from normalized video landmark -> object-cover mirrored screen pixel
+    function mapLandmarkToScreen(lm) {
+      const vw = video.videoWidth || 1280;
+      const vh = video.videoHeight || 720;
+      const scale = Math.max(W / vw, H / vh);
+      const dw = vw * scale;
+      const dh = vh * scale;
+      const offsetX = (W - dw) / 2;
+      const offsetY = (H - dh) / 2;
+      const nx = state.facingMode === "user" ? 1 - lm.x : lm.x;
+      return {
+        x: nx * dw + offsetX,
+        y: lm.y * dh + offsetY
+      };
+    }
+
+    function clearDwellRings() {
+      toolButtons.forEach((btn) => {
+        btn.classList.remove("hovered");
+        const circle = btn.querySelector(".dwell-ring circle");
+        if (circle) circle.style.strokeDashoffset = "226";
+      });
+    }
+
+    function handleAirDockHover(x, y, pinching, now) {
+      let hit = null;
+      for (const btn of toolButtons) {
+        const r = btn.getBoundingClientRect();
+        const pad = 14;
+        if (x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad) {
+          hit = btn;
+          break;
+        }
+      }
+
+      if (!hit) {
+        state.hoveredBtn = null;
+        clearDwellRings();
+        return false;
+      }
+
+      clearDwellRings();
+      hit.classList.add("hovered");
+
+      if (state.hoveredBtn !== hit) {
+        state.hoveredBtn = hit;
+        state.hoverStartAt = now;
+      }
+
+      const dwellMs = 450;
+      const progress = Math.min(1, (now - state.hoverStartAt) / dwellMs);
+      const circle = hit.querySelector(".dwell-ring circle");
+      if (circle) circle.style.strokeDashoffset = String(226 * (1 - progress));
+
+      const justPinched = pinching && !state.wasPinching;
+      if ((progress >= 1 || justPinched) && now - state.lastToolSwitchAt > 550) {
+        state.lastToolSwitchAt = now;
+        selectTool(hit.dataset.tool, true);
+        if (circle) circle.style.strokeDashoffset = "226";
+        state.hoverStartAt = now + 9999; // require leaving/re-entering to retrigger repair
+      }
+      return true;
+    }
+
+    function drawHandSkeleton(landmarks) {
+      if (!state.showSkeleton) return;
+      handCtx.save();
+      handCtx.lineWidth = 2.2;
+      handCtx.strokeStyle = "rgba(56, 189, 248, 0.52)";
+      for (const [a, b] of HAND_CONNECTIONS) {
+        const pa = mapLandmarkToScreen(landmarks[a]);
+        const pb = mapLandmarkToScreen(landmarks[b]);
+        handCtx.beginPath();
+        handCtx.moveTo(pa.x, pa.y);
+        handCtx.lineTo(pb.x, pb.y);
+        handCtx.stroke();
+      }
+      for (let i = 0; i < landmarks.length; i++) {
+        const p = mapLandmarkToScreen(landmarks[i]);
+        handCtx.beginPath();
+        const isTip = i === 4 || i === 8;
+        handCtx.arc(p.x, p.y, isTip ? 5.5 : 3, 0, Math.PI * 2);
+        handCtx.fillStyle = isTip ? "#fde047" : "rgba(255,255,255,0.75)";
+        handCtx.fill();
+      }
+      handCtx.restore();
+    }
+
+    function processHandFrame(now) {
+      handCtx.clearRect(0, 0, W, H);
+      if (!state.aiReady || !state.handLandmarker || video.readyState < 2) return;
+      if (video.currentTime === state.lastVideoTime) return;
+      state.lastVideoTime = video.currentTime;
+
+      const results = state.handLandmarker.detectForVideo(video, now);
+      if (!results.landmarks || results.landmarks.length === 0) {
+        state.handDetected = false;
+        state.hoveredBtn = null;
+        clearDwellRings();
+        return;
+      }
+
+      const lm = results.landmarks[0];
+      drawHandSkeleton(lm);
+
+      const wrist = lm[0];
+      const thumbTip = lm[4];
+      const indexTip = lm[8];
+      const middleMcp = lm[9];
+
+      // Apparent hand size (used as depth proxy for punch/push toward screen!)
+      const handSpan = Math.hypot(middleMcp.x - wrist.x, middleMcp.y - wrist.y) || 0.1;
+
+      // Active control point: index fingertip (for precise tool pickup) blended slightly toward palm center
+      const rawPt = mapLandmarkToScreen({
+        x: state.tool === "eraser" ? (indexTip.x * 0.45 + middleMcp.x * 0.55) : (indexTip.x * 0.72 + thumbTip.x * 0.28),
+        y: state.tool === "eraser" ? (indexTip.y * 0.45 + middleMcp.y * 0.55) : (indexTip.y * 0.72 + thumbTip.y * 0.28)
+      });
+
+      const smooth = state.handDetected ? 0.34 : 1;
+      state.prevHandX = state.handX;
+      state.prevHandY = state.handY;
+      state.handX += (rawPt.x - state.handX) * smooth;
+      state.handY += (rawPt.y - state.handY) * smooth;
+
+      state.prevScale = state.smoothScale || handSpan;
+      state.smoothScale = state.smoothScale ? state.smoothScale * 0.65 + handSpan * 0.35 : handSpan;
+
+      // Hand angle from wrist to middle knuckle
+      const wPt = mapLandmarkToScreen(wrist);
+      const mPt = mapLandmarkToScreen(middleMcp);
+      state.handAngle = (Math.atan2(mPt.y - wPt.y, mPt.x - wPt.x) * 180) / Math.PI + 90;
+
+      // Pinch detection normalized by hand size
+      const pinchDist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y) / handSpan;
+      state.wasPinching = state.isPinching;
+      state.isPinching = pinchDist < 0.38;
+
+      state.handDetected = true;
+
+      // Check if hand is grabbing a tool on the right dock
+      const overDock = handleAirDockHover(state.handX, state.handY, state.isPinching, now);
+
+      // Push/punch toward screen detection via short rolling window of handSpan
+      state.scaleHistory.push({ t: now, s: handSpan, y: mPt.y });
+      while (state.scaleHistory.length > 0 && now - state.scaleHistory[0].t > 220) {
+        state.scaleHistory.shift();
+      }
+
+      if (!overDock) {
+        if (state.tool === "hammer" || state.tool === "sledge") {
+          let punchedForward = false;
+          if (state.scaleHistory.length >= 2) {
+            const oldest = state.scaleHistory[0];
+            const scaleJump = handSpan - oldest.s;
+            const downSnap = mPt.y - oldest.y;
+            // Forward jab toward lens OR quick downward hammer swing
+            if (scaleJump > 0.048 || (downSnap > H * 0.14 && state.isPinching)) {
+              punchedForward = true;
+            }
+          }
+          const justPinched = state.isPinching && !state.wasPinching;
+          if (punchedForward || justPinched) {
+            triggerStrike(state.handX, state.handY);
+          }
+        } else {
+          // Eraser: wipe cracks smoothly as you move your hand across the screen!
+          const moveDist = Math.hypot(state.handX - state.prevHandX, state.handY - state.prevHandY);
+          if (moveDist > 4) {
+            eraseSegment(state.handX, state.handY, state.prevHandX, state.prevHandY);
+            state.lastWipeAt = now;
+          }
+        }
+      }
+    }
+
+    // ---------------- Touch / Mouse Fallback ----------------
+    stage.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("#toolDock") || e.target.closest("#bottomBar") || e.target.closest("#topHud")) return;
+      unlockAudio();
+      state.pointerActive = true;
+      state.pointerDown = true;
+      state.pointerX = e.clientX;
+      state.pointerY = e.clientY;
+      state.lastPointerX = e.clientX;
+      state.lastPointerY = e.clientY;
+
+      if (state.tool === "hammer" || state.tool === "sledge") {
+        triggerStrike(e.clientX, e.clientY);
+      } else {
+        eraseSegment(e.clientX, e.clientY, e.clientX, e.clientY);
+      }
+    });
+
+    stage.addEventListener("pointermove", (e) => {
+      state.pointerActive = true;
+      state.lastPointerX = state.pointerX;
+      state.lastPointerY = state.pointerY;
+      state.pointerX = e.clientX;
+      state.pointerY = e.clientY;
+
+      if (state.pointerDown && state.tool === "eraser") {
+        eraseSegment(e.clientX, e.clientY, state.lastPointerX, state.lastPointerY);
+      }
+    });
+
+    window.addEventListener("pointerup", () => { state.pointerDown = false; });
+
+    // ---------------- Main Animation Loop ----------------
+    function animate(now) {
+      processHandFrame(now);
+
+      // FX Canvas (shards + rings + repair sparkles)
+      fxCtx.clearRect(0, 0, W, H);
+      for (let i = state.rings.length - 1; i >= 0; i--) {
+        const ring = state.rings[i];
+        ring.r += (ring.maxR - ring.r) * 0.22;
+        ring.life -= 0.065;
+        if (ring.life <= 0) { state.rings.splice(i, 1); continue; }
+        fxCtx.beginPath();
+        fxCtx.arc(ring.x, ring.y, ring.r, 0, Math.PI * 2);
+        fxCtx.strokeStyle = `rgba(220, 248, 255, ${ring.life * 0.65})`;
+        fxCtx.lineWidth = 2.6 * ring.life;
+        fxCtx.stroke();
+      }
+
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const p = state.particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.rot += p.vrot;
+        p.life -= p.decay;
+        if (p.life <= 0) { state.particles.splice(i, 1); continue; }
+
+        fxCtx.save();
+        fxCtx.translate(p.x, p.y);
+        fxCtx.rotate(p.rot);
+        fxCtx.globalAlpha = Math.max(0, p.life);
+        if (p.type === "shard") {
+          p.vy += 0.36;
+          fxCtx.beginPath();
+          p.pts.forEach((pt, idx) => {
+            if (idx === 0) fxCtx.moveTo(pt.x * p.size, pt.y * p.size);
+            else fxCtx.lineTo(pt.x * p.size, pt.y * p.size);
+          });
+          fxCtx.closePath();
+          fxCtx.fillStyle = "rgba(225,246,255,0.82)";
+          fxCtx.fill();
+          fxCtx.strokeStyle = "rgba(255,255,255,0.95)";
+          fxCtx.lineWidth = 0.85;
+          fxCtx.stroke();
+        } else {
+          p.vx *= 0.94;
+          p.vy *= 0.94;
+          fxCtx.fillStyle = p.color;
+          const sz = p.size * p.life;
+          fxCtx.beginPath();
+          fxCtx.moveTo(0, -sz);
+          fxCtx.lineTo(sz * 0.28, -sz * 0.28);
+          fxCtx.lineTo(sz, 0);
+          fxCtx.lineTo(sz * 0.28, sz * 0.28);
+          fxCtx.lineTo(0, sz);
+          fxCtx.lineTo(-sz * 0.28, sz * 0.28);
+          fxCtx.lineTo(-sz, 0);
+          fxCtx.lineTo(-sz * 0.28, -sz * 0.28);
+          fxCtx.closePath();
+          fxCtx.fill();
+        }
+        fxCtx.restore();
+      }
+
+      // Position floating 3D tool on REAL hand (priority) or pointer fallback
+      const showTool = state.handDetected || state.pointerActive;
+      const tx = state.handDetected ? state.handX : state.pointerX;
+      const ty = state.handDetected ? state.handY : state.pointerY;
+
+      if (showTool) {
+        toolSprite.style.opacity = "1";
+        let rotZ = state.handDetected ? Math.max(-28, Math.min(28, state.handAngle * 0.45)) : 12;
+        let rotX = 12;
+        let scale = 1;
+        let shadowOp = 0.45;
+
+        if (state.tool === "hammer" || state.tool === "sledge") {
+          if (state.swinging) {
+            const t = Math.min(1, (now - state.swingStart) / state.swingDuration);
+            if (t < 0.28) {
+              const k = t / 0.28;
+              rotZ -= 36 * k;
+              rotX = 12 + 34 * k;
+              scale = 1 - 0.18 * k;
+              shadowOp = 0.72;
+            } else {
+              const k = (t - 0.28) / 0.72;
+              const ease = 1 - Math.pow(1 - k, 3);
+              rotZ -= 36 * (1 - ease);
+              rotX = 46 - 34 * ease;
+              scale = 0.82 + 0.18 * ease;
+              shadowOp = 0.72 - 0.27 * ease;
+            }
+            if (t >= 1) state.swinging = false;
+          }
+        } else {
+          rotX = state.handDetected || state.pointerDown ? 24 : 12;
+          scale = state.handDetected ? 1.05 : 1;
+        }
+
+        toolSprite.style.transform = `translate3d(${tx}px, ${ty}px, 0) perspective(600px) rotateX(${rotX}deg) rotateZ(${rotZ}deg) scale(${scale})`;
+        toolShadow.style.opacity = String(shadowOp);
+      } else {
+        toolSprite.style.opacity = "0";
+      }
+
+      // Air fingertip reticle
+      if (state.handDetected) {
+        airCursor.style.opacity = "1";
+        airCursor.style.transform = `translate3d(${state.handX}px, ${state.handY}px, 0)`;
+        airCursor.classList.toggle("pinching", state.isPinching);
+      } else {
+        airCursor.style.opacity = "0";
+      }
+
+      calcDamage(false);
+      requestAnimationFrame(animate);
+    }
+
+    // ---------------- Boot Automatically ----------------
+    requestAnimationFrame(animate);
+    (async () => {
+      const ok = await startCamera();
+      if (ok) {
+        initHandTracking();
+      }
+    })();
+  </script>
+</body>
+</html>

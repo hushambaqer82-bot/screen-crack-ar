@@ -1,0 +1,12 @@
+{
+  "name": "فلتر كسر وإصلاح الشاشة 3D",
+  "short_name": "كسر الشاشة",
+  "description": "التقط المطرقة والممسحة بيدك في الهواء لتكسير وإصلاح شاشة الكاميرا مع مؤثرات صوتية واقعية.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#070b14",
+  "theme_color": "#0b1120",
+  "lang": "ar",
+  "dir": "rtl"
+}
